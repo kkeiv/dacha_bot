@@ -154,6 +154,21 @@ async def cmd_start(message: types.Message):
     else:
         await message.answer("Вы уже зарегистрированы в системе.")
 
+@dp.message(Command("test"))
+async def cmd_test(message: types.Message):
+    # Отправляем сообщение "печатает...", чтобы пользователь видел, что бот работает
+    await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
+    
+    # Так как requests.get блокирует поток, вызываем его в отдельном потоке
+    temp = await asyncio.to_thread(fetch_outdoor_temp)
+    
+    if temp is not None:
+        response_text = f"Я бот, я работаю. Сейчас температура - {temp}."
+    else:
+        response_text = "Я бот, я работаю. Но, к сожалению, не удалось получить данные о температуре с сайта. Проверьте логи."
+        
+    await message.answer(response_text)
+
 # --- ГЛАВНАЯ ФУНКЦИЯ ---
 async def main():
     # Инициализация планировщика
