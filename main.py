@@ -22,7 +22,7 @@ dp = Dispatcher()
 registered_users = set()
 
 # Конфигурация
-TARGET_URL = "https://temp.knkrf.ru/dashboard/"
+TARGET_URL = "https://temp.knkrf.ru/dashboard"
 CHECK_INTERVAL_MINUTES = 10
 THRESHOLD_TEMP = 5.0
 
