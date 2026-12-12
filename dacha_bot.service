@@ -1,0 +1,14 @@
+[Unit]
+Description=telegram demo bot for special features
+After=syslog.target
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/programms/bots/demo_bot
+ExecStart=/home/programms/bots/demo_bot/venv/bin/python3 /home/programms/bots/demo_bot/main.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
