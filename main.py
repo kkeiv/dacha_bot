@@ -31,48 +31,44 @@ hourly_temps = []
 
 # --- ФУНКЦИЯ ПАРСИНГА СТРАНИЦЫ ---
 def fetch_outdoor_temp():
-    """
-    Заходит на страницу и извлекает температуру на улице для Garden_s.
-    Возвращает float или None.
-    """
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Cookie": SITE_COOKIE
+        "Cookie": SITE_COOKIE,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Referer": "https://temp.knkrf.ru/dashboard"
     }
     
     try:
-        response = requests.get(TARGET_URL, headers=headers, timeout=10)
+        response = requests.get(TARGET_URL, headers=headers, timeout=10, allow_redirects=True)
         if response.status_code != 200:
             print(f"[!] Ошибка доступа к сайту: HTTP {response.status_code}")
             return None
             
         soup = BeautifulSoup(response.text, "html.parser")
         
-        # --- НАСТРОЙКА ПАРСИНГА (АДАПТИРУЙТЕ ПОД РЕАЛЬНЫЙ HTML) ---
-        # Поскольку сайт отдаёт 404, ниже приведён пример логики для скриншота.
-        # Вам нужно будет заменить поиск на актуальные CSS-селекторы или регулярные выражения.
+        # 1. Ищем тег <strong>, внутри которого текст "Температура на улице"
+        strong_tag = soup.find("strong", string=re.compile(r"Температура на улице", re.IGNORECASE))
         
-        # Пример: ищем блок, содержащий "Garden_s"
-        garden_block = soup.find(string=re.compile("Garden_s"))
-        if not garden_block:
-            print("[!] Не удалось найти устройство Garden_s на странице.")
+        if not strong_tag:
+            print("[!] Не удалось найти надпись 'Температура на улице' на странице.")
             return None
             
-        # Пример: находим родительский контейнер и внутри ищем "Температура на улице"
-        parent = garden_block.find_parent()
-        if not parent:
-            return None
-            
-        # Используем регулярное выражение для поиска числа после "Температура на улице:"
-        text_content = parent.get_text()
-        match = re.search(r"Температура на улице:\s*(-?\d+\.?\d*)", text_content)
+        # 2. Поднимаемся на уровень выше (в родительский тег <li>)
+        parent_li = strong_tag.parent
+        
+        # 3. Берем весь текст из этого <li> (получится: 'Температура на улице: " 20.3"')
+        raw_text = parent_li.get_text(strip=True)
+        print(f"[DEBUG] Найденный текст: {raw_text}")
+        
+        # 4. Вытаскиваем число с помощью регулярки, игнорируя кавычки и пробелы
+        match = re.search(r'(-?\d+\.?\d*)', raw_text)
         
         if match:
             temp = float(match.group(1))
             print(f"[{datetime.now().strftime('%H:%M')}] Получена температура: {temp}°C")
             return temp
         else:
-            print("[!] Не удалось извлечь температуру из текста.")
+            print("[!] Текст найден, но число извлечь не удалось.")
             return None
 
     except Exception as e:
