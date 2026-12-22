@@ -12,7 +12,8 @@ from dotenv import load_dotenv
 # Загрузка переменных окружения
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-SITE_COOKIE = os.getenv("SITE_COOKIE", "")
+SITE_LOGIN = os.getenv("SITE_LOGIN")
+SITE_PASSWORD = os.getenv("SITE_PASSWORD")
 
 # Инициализация бота и диспетчера
 bot = Bot(token=BOT_TOKEN)
@@ -22,58 +23,96 @@ dp = Dispatcher()
 registered_users = set()
 
 # Конфигурация
-TARGET_URL = "https://temp.knkrf.ru/dashboard"
+BASE_URL = "https://temp.knkrf.ru"
+LOGIN_URL = f"{BASE_URL}/login/"          # Уточните по вкладке Network (может быть /accounts/login/)
+TARGET_URL = f"{BASE_URL}/dashboard"      # Без слэша на конце!
 CHECK_INTERVAL_MINUTES = 10
 THRESHOLD_TEMP = 5.0
 
 # Хранилище для накопления температур за час
 hourly_temps = []
 
-# --- ФУНКЦИЯ ПАРСИНГА СТРАНИЦЫ ---
-def fetch_outdoor_temp():
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Cookie": SITE_COOKIE,
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Referer": "https://temp.knkrf.ru/dashboard"
-    }
-    
+# Глобальная сессия (сохраняет cookie между запросами)
+session = requests.Session()
+session.headers.update({
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Referer": TARGET_URL,
+})
+
+def auto_login() -> bool:
+    """Автоматический вход на сайт и сохранение Cookie в session."""
+    print("[i] Попытка автоматического входа на сайт...")
     try:
-        response = requests.get(TARGET_URL, headers=headers, timeout=10, allow_redirects=True)
-        if response.status_code != 200:
-            print(f"[!] Ошибка доступа к сайту: HTTP {response.status_code}")
+        # 1. Сначала открываем страницу логина, чтобы получить CSRF-токен (если он есть)
+        login_page = session.get(LOGIN_URL, timeout=10)
+        soup = BeautifulSoup(login_page.text, "html.parser")
+
+        # Собираем все скрытые поля формы (например, csrfmiddlewaretoken)
+        form_data = {
+            inp.get("name"): inp.get("value", "")
+            for inp in soup.find_all("input", type="hidden")
+            if inp.get("name")
+        }
+
+        # 2. Добавляем логин и пароль (имена полей проверьте в DevTools -> Payload)
+        form_data.update({
+            "username": SITE_LOGIN,
+            "password": SITE_PASSWORD,
+        })
+
+        # 3. Отправляем POST-запрос на вход
+        resp = session.post(LOGIN_URL, data=form_data, timeout=10, allow_redirects=True)
+
+        # 4. Проверяем, что вход удался
+        if "Please log in" in resp.text or "/login" in resp.url:
+            print("[!] Автовход не удался: сайт всё ещё просит логин.")
+            return False
+
+        print("[+] Автовход выполнен успешно. Cookie обновлены.")
+        return True
+
+    except Exception as e:
+        print(f"[!] Ошибка при автовходе: {e}")
+        return False
+
+
+def fetch_outdoor_temp(retry: int = 1):
+    """Получает температуру на улице для Garden_s с автоперелогином при истечении сессии."""
+    try:
+        response = session.get(TARGET_URL, timeout=10, allow_redirects=True)
+
+        # Если сайт вернул страницу входа или редирект на логин — сессия протухла
+        if response.status_code != 200 or "Please log in" in response.text or "login" in response.url:
+            print(f"[!] Сессия истекла или ошибка доступа (HTTP {response.status_code}, URL: {response.url})")
+            if retry > 0 and auto_login():
+                return fetch_outdoor_temp(retry=retry - 1)
             return None
-            
+
         soup = BeautifulSoup(response.text, "html.parser")
-        
-        # 1. Ищем тег <strong>, внутри которого текст "Температура на улице"
+
+        # Ищем тег <strong> с текстом "Температура на улице"
         strong_tag = soup.find("strong", string=re.compile(r"Температура на улице", re.IGNORECASE))
-        
         if not strong_tag:
-            print("[!] Не удалось найти надпись 'Температура на улице' на странице.")
+            print("[!] Надпись 'Температура на улице' не найдена на странице.")
             return None
-            
-        # 2. Поднимаемся на уровень выше (в родительский тег <li>)
-        parent_li = strong_tag.parent
-        
-        # 3. Берем весь текст из этого <li> (получится: 'Температура на улице: " 20.3"')
-        raw_text = parent_li.get_text(strip=True)
-        print(f"[DEBUG] Найденный текст: {raw_text}")
-        
-        # 4. Вытаскиваем число с помощью регулярки, игнорируя кавычки и пробелы
-        match = re.search(r'(-?\d+\.?\d*)', raw_text)
-        
+
+        # Берём родительский <li> и извлекаем число
+        raw_text = strong_tag.parent.get_text(strip=True)
+        match = re.search(r"(-?\d+\.?\d*)", raw_text)
+
         if match:
             temp = float(match.group(1))
-            print(f"[{datetime.now().strftime('%H:%M')}] Получена температура: {temp}°C")
+            print(f"[{datetime.now().strftime('%H:%M')}] Температура: {temp}°C")
             return temp
         else:
-            print("[!] Текст найден, но число извлечь не удалось.")
+            print(f"[!] Не удалось извлечь число из текста: {raw_text}")
             return None
 
     except Exception as e:
-        print(f"[!] Ошибка при запросе: {e}")
-        return None
+        print(f"[!] Ошибка запроса: {e}")
+        return
+
 
 # --- ФУНКЦИЯ РАССЫЛКИ ---
 async def broadcast_to_users(text: str):
