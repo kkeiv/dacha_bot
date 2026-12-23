@@ -24,7 +24,7 @@ registered_users = set()
 
 # Конфигурация
 BASE_URL = "https://temp.knkrf.ru"
-LOGIN_URL = f"{BASE_URL}/login/"          # Уточните по вкладке Network (может быть /accounts/login/)
+LOGIN_URL = f"{BASE_URL}/login"          # Уточните по вкладке Network (может быть /accounts/login/)
 TARGET_URL = f"{BASE_URL}/dashboard"      # Без слэша на конце!
 CHECK_INTERVAL_MINUTES = 10
 THRESHOLD_TEMP = 5.0
